@@ -1,7 +1,5 @@
 import { z } from 'zod'
-import { zodToJsonSchema } from 'zod-to-json-schema'
-import type { JSONSchema7 } from 'zod-to-json-schema'
 
-export function schemaToJson(schema: z.ZodTypeAny, definitionName: string): JSONSchema7 {
-  return zodToJsonSchema(schema, definitionName) as JSONSchema7
+export function schemaToJson(schema: z.ZodType) {
+  return z.toJSONSchema(schema, { io: 'input', target: 'draft-7' })
 }

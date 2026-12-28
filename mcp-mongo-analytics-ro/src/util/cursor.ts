@@ -5,9 +5,9 @@ export interface CursorPayload {
   collection: string
   offset: number
   limit: number
-  filter: unknown
-  sort?: unknown
-  projection?: unknown
+  filter: Record<string, unknown>
+  sort?: Record<string, unknown>
+  projection?: Record<string, unknown>
   createdAt: number
   requestId?: string
 }

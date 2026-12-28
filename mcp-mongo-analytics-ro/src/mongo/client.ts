@@ -1,4 +1,4 @@
-import { MongoClient, type Db, type MongoClientOptions, type Document } from 'mongodb'
+import { MongoClient, ReadConcern, type Db, type MongoClientOptions, type Document } from 'mongodb'
 import type { AppConfig } from '../config.js'
 import { logger } from '../logger.js'
 import { ForbiddenOperationError } from '../util/errors.js'
@@ -12,7 +12,7 @@ export async function getMongoClient(config: AppConfig): Promise<MongoClient> {
   const options: MongoClientOptions = {
     retryReads: true,
     readPreference: config.readPreference,
-    readConcern: { level: config.readConcern },
+    readConcern: new ReadConcern(config.readConcern),
     monitorCommands: false,
   }
   client = new MongoClient(config.mongoUri, options)

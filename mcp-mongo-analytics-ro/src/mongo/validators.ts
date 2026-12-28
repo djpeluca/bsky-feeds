@@ -1,6 +1,6 @@
 import { ObjectId, type Document } from 'mongodb'
 import { z } from 'zod'
-import type { CollectionMetadata, CollectionFieldMetadata, Collections, CollectionName, FilterOperator } from './collections.js'
+import type { CollectionMetadata, CollectionFieldMetadata, Collections, FilterOperator } from './collections.js'
 import { ValidationError } from '../util/errors.js'
 
 const logicalOperators = ['$and', '$or', '$nor'] as const
@@ -46,36 +46,30 @@ const regexSchema = z
   })
   .strict()
 
-function operatorSchema(field: CollectionFieldMetadata) {
-  const valueSchema = scalarSchema(field)
+function filterFieldSchema(field: CollectionFieldMetadata) {
+  const fieldSchema = scalarSchema(field)
+  const item = fieldSchema instanceof z.ZodArray ? fieldSchema.element : fieldSchema
+  const valueSchema = fieldSchema instanceof z.ZodArray ? z.union([fieldSchema, item]) : fieldSchema
   const entries: Record<FilterOperator, z.ZodTypeAny> = {
     $eq: valueSchema,
     $ne: valueSchema,
-    $in: z.array(valueSchema).min(1).max(100),
-    $nin: z.array(valueSchema).min(1).max(100),
+    $in: z.array(item).min(1).max(100),
+    $nin: z.array(item).min(1).max(100),
     $gt: valueSchema,
     $gte: valueSchema,
     $lt: valueSchema,
     $lte: valueSchema,
     $exists: z.boolean(),
     $regex: regexSchema,
-    $all: z.array(valueSchema).min(1).max(20),
+    $all: z.array(item).min(1).max(20),
   }
   const picked: Record<string, z.ZodTypeAny> = {}
   for (const op of field.operators) {
     picked[op] = entries[op]
   }
-  return z.object(picked).strict().refine((obj) => Object.keys(obj).length > 0, {
+  const opSchema = z.object(picked).partial().strict().refine((obj) => Object.keys(obj).length > 0, {
     message: 'Operator object cannot be empty',
   })
-}
-
-function filterFieldSchema(field: CollectionFieldMetadata) {
-  const opSchema = operatorSchema(field)
-  const valueSchema = scalarSchema(field)
-  if (field.type.endsWith('[]')) {
-    return z.union([opSchema, valueSchema])
-  }
   return z.union([valueSchema, opSchema])
 }
 
@@ -94,7 +88,7 @@ export function buildFilterSchema<T extends keyof Collections>(
     fieldSchemas[field] = filterFieldSchema(fieldMeta)
   }
 
-  const baseSchema: z.ZodTypeAny = z.object(fieldSchemas).partial().strict()
+  const baseSchema = z.object(fieldSchemas).partial().strict()
   const lazySchema: z.ZodTypeAny = z.lazy(() =>
     baseSchema
       .extend({
@@ -168,6 +162,8 @@ function normalizeValue(value: any, metadata: CollectionFieldMetadata): unknown 
         result[operator] = buildRegex(val)
       } else if (operator === '$exists') {
         result[operator] = Boolean(val)
+      } else if (Array.isArray(val) && ['$in', '$nin', '$all'].includes(operator)) {
+        result[operator] = val.map((item) => castScalar(item, metadata))
       } else {
         result[operator] = castScalar(val, metadata)
       }
@@ -273,18 +269,19 @@ export function normalizeProjection(projection: unknown, metadata: CollectionMet
   return normalized
 }
 
-const simpleStageSchema = z.object({}).passthrough()
+const simpleStageSchema = z.record(z.string(), z.unknown()).refine(
+  (stage) => Object.keys(stage).length === 1,
+  'Each stage must contain exactly one operator',
+)
 
 export const aggregatePipelineSchema = z
   .array(simpleStageSchema)
   .max(50)
-  .refine((stages) => stages.every((stage) => Object.keys(stage).length === 1), {
-    message: 'Each stage must contain exactly one operator',
-  })
 
 export interface FacetValidationOptions {
   maxFacets: number
   maxFacetPipelineLength: number
+  maxRows?: number
 }
 
 export function validateAggregatePipeline(
@@ -302,21 +299,20 @@ export function validateAggregatePipeline(
   if (matchIndex > 0) {
     throw new ValidationError('$match stage must be first when provided')
   }
-  return parsed.data.map((stage, index) =>
-    validateStage(stage, index, metadata, allowedStages, allowedCollections, facetLimits),
+  return parsed.data.map((stage) =>
+    validateStage(stage, metadata, allowedStages, allowedCollections, facetLimits),
   )
 }
 
 function validateStage(
   stage: Record<string, unknown>,
-  index: number,
   metadata: CollectionMetadata<any>,
   allowedStages: Set<string>,
   allowedCollections: Set<string>,
   facetLimits: FacetValidationOptions,
 ): Document {
   const [[operator, body]] = Object.entries(stage)
-  if (!allowedStages.has(operator)) {
+  if (operator === '$out' || operator === '$merge' || !allowedStages.has(operator)) {
     throw new ValidationError(`Stage ${operator} is not allowed`)
   }
   switch (operator) {
@@ -366,17 +362,19 @@ function validateFacetStage(
   facetLimits: FacetValidationOptions,
 ): Document {
   const schema = z
-    .record(z.array(simpleStageSchema).max(facetLimits.maxFacetPipelineLength))
-    .max(facetLimits.maxFacets)
+    .record(z.string(), z.array(simpleStageSchema).max(facetLimits.maxFacetPipelineLength))
+    .refine(facets => Object.keys(facets).length <= facetLimits.maxFacets, 'Too many facet branches')
   const parsed = schema.safeParse(body)
   if (!parsed.success) {
     throw new ValidationError(parsed.error.message)
   }
   const facets: Record<string, unknown> = {}
+  const branchStages = new Set(allowedStages)
+  branchStages.delete('$facet')
   for (const [facetName, stages] of Object.entries(parsed.data)) {
-    facets[facetName] = stages.map((stage) =>
-      validateStage(stage, 0, metadata, allowedStages, allowedCollections, facetLimits),
-    )
+    const branch = validateAggregatePipeline(stages, metadata, branchStages, allowedCollections, facetLimits)
+    branch.push({ $limit: facetLimits.maxRows ?? 5000 })
+    facets[facetName] = branch
   }
   return { $facet: facets }
 }
@@ -388,5 +386,9 @@ function buildRegex(value: unknown): RegExp {
   if (!parsed.success) {
     throw new ValidationError('Invalid regex definition')
   }
-  return new RegExp(parsed.data.pattern, parsed.data.options)
+  try {
+    return new RegExp(parsed.data.pattern, parsed.data.options)
+  } catch {
+    throw new ValidationError('Invalid regex definition')
+  }
 }

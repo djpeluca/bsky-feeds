@@ -22,7 +22,7 @@ export interface FacetedSummaryFacet {
   name: string
   match?: Document
   pipeline?: Document[]
-  limit?: number
+  limit: number
   sort?: Document
 }
 
@@ -119,7 +119,7 @@ function buildAccumulator(metric: TimeseriesRollupOptions['metrics'][number]): D
   }
 }
 
-function buildGroupProjection(groupBy?: string[]): Document {
+function buildGroupProjection(groupBy?: string[]): Document | null {
   if (!groupBy || groupBy.length === 0) {
     return null
   }
@@ -139,22 +139,12 @@ function buildMetricsProjection(accumulators: Document): Document {
 }
 
 function assertFieldExists(metadata: CollectionMetadata<any>, field: string) {
-  if (!metadata.fields[field]) {
+  if (!Object.hasOwn(metadata.fields, field)) {
     throw new ValidationError(`Field ${field} is not available in collection ${metadata.name}`)
   }
 }
 
-export function buildFacetedSummaryPipeline(
-  metadata: CollectionMetadata<any>,
-  options: FacetedSummaryOptions,
-  facetLimit: number,
-): Document[] {
-  options.facets.forEach((facet) => {
-    if (facet.limit && facet.limit > facetLimit) {
-      throw new ValidationError(`Facet ${facet.name} exceeds limit of ${facetLimit}`)
-    }
-  })
-
+export function buildFacetedSummaryPipeline(options: FacetedSummaryOptions): Document[] {
   const pipeline: Document[] = []
   if (options.baseFilter && Object.keys(options.baseFilter).length > 0) {
     pipeline.push({ $match: options.baseFilter })
@@ -173,9 +163,7 @@ export function buildFacetedSummaryPipeline(
     if (facet.sort) {
       facetPipeline.push({ $sort: facet.sort })
     }
-    if (facet.limit) {
-      facetPipeline.push({ $limit: facet.limit })
-    }
+    facetPipeline.push({ $limit: facet.limit })
     facetStages[facet.name] = facetPipeline
   }
 

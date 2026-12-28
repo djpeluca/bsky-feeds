@@ -4,6 +4,8 @@ Forked from  [Bossett's little feed collection](https://github.com/Bossett/bsky-
 
 This code was originally a fork of https://github.com/bluesky-social/feed-generator - and you can look there for more information about the mechanics of feed generation. In particular - for questions about 'how to publish the feed' from the script in the scripts folder.
 
+The optional [read-only analytics MCP server](./mcp-mongo-analytics-ro/README.md) runs separately over stdio. Its [local checks](./mcp-mongo-analytics-ro/STAGING.md) use synthetic posts and require no feed credentials.
+
 # Hosting
 
 Bossett's guide that tracks how I host the tool - you can find it at https://bossett.io/setting-up-bossetts-bluesky-feed-generator/. It walks you through setup of the app on [Digital Ocean](https://m.do.co/c/a838c8f1e33a).

@@ -16,8 +16,10 @@ export interface CollectionRedactionPolicy {
 export type RedactionPolicy = Record<string, CollectionRedactionPolicy>
 
 const redactionSchema = z.record(
+  z.string(),
   z.object({
     fields: z.record(
+      z.string(),
       z.object({
         action: z.enum(['drop', 'redact', 'hash']),
         replacement: z.string().optional(),
@@ -44,7 +46,8 @@ export function redactDocument<T extends Record<string, unknown>>(
   if (!policy) return document
   const collectionPolicy = policy[collection]
   if (!collectionPolicy) return document
-  const clone = deepClone(document)
+  // Rules replace top-level fields. Keep BSON values such as ObjectId intact.
+  const clone = { ...document }
   for (const [field, rule] of Object.entries(collectionPolicy.fields)) {
     if (!(field in clone)) continue
     if (rule.action === 'drop') {
@@ -70,19 +73,4 @@ export function redactDocuments<T extends Record<string, unknown>>(
 function hashValue(value: unknown): string {
   const payload = typeof value === 'string' ? value : JSON.stringify(value)
   return createHash('sha256').update(payload).digest('hex')
-}
-
-function deepClone<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value
-  if (value instanceof Date) {
-    return new Date(value) as unknown as T
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => deepClone(item)) as unknown as T
-  }
-  const clone: Record<string, unknown> = {}
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    clone[key] = deepClone(val)
-  }
-  return clone as T
 }

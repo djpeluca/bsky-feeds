@@ -12,7 +12,7 @@ import { facetedSummaryTool } from './facetedSummary.js'
 import { schemaIntrospectionTool } from './schemaIntrospection.js'
 import { explainTool } from './explain.js'
 
-export const mongoTools: ToolDefinition[] = [
+export const mongoTools: ToolDefinition<any, unknown>[] = [
   pingTool,
   listCollectionsTool,
   getCollectionMetadataTool,

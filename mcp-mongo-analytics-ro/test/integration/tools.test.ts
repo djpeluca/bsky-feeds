@@ -5,8 +5,14 @@ import { loadConfig } from '../../src/config.js'
 import { TokenBucketRateLimiter } from '../../src/util/rateLimiter.js'
 import { metricsRegistry } from '../../src/util/metrics.js'
 import { COLLECTIONS } from '../../src/mongo/collections.js'
-import { mongoTools } from '../../src/mongo/tools/index.js'
-import type { ToolDefinition } from '../../src/types.js'
+import { findManyTool } from '../../src/mongo/tools/findMany.js'
+import { findOneByIdTool } from '../../src/mongo/tools/findOneById.js'
+import { countDocumentsTool } from '../../src/mongo/tools/countDocuments.js'
+import { facetedSummaryTool } from '../../src/mongo/tools/facetedSummary.js'
+import { aggregateTool } from '../../src/mongo/tools/aggregate.js'
+import { explainTool } from '../../src/mongo/tools/explain.js'
+import { schemaIntrospectionTool } from '../../src/mongo/tools/schemaIntrospection.js'
+import { CursorError } from '../../src/util/errors.js'
 import type { ToolRuntimeContext } from '../../src/types.js'
 
 let memoryServer: MongoMemoryServer
@@ -14,17 +20,11 @@ let client: MongoClient
 let context: ToolRuntimeContext
 let config: ReturnType<typeof loadConfig>
 
-function getTool(name: string): ToolDefinition {
-  const tool = mongoTools.find((item) => item.name === name)
-  if (!tool) {
-    throw new Error(`Tool ${name} not found`)
-  }
-  return tool
-}
-
 describe('Mongo MCP tools integration', () => {
   beforeAll(async () => {
-    memoryServer = await MongoMemoryServer.create()
+    memoryServer = await MongoMemoryServer.create({
+      instance: { args: process.platform === 'win32' ? [] : ['--nounixsocket'] },
+    })
     const uri = memoryServer.getUri()
     process.env.MCP_READONLY = 'true'
     process.env.MONGO_URI = uri
@@ -43,6 +43,7 @@ describe('Mongo MCP tools integration', () => {
     client = new MongoClient(uri)
     await client.connect()
     const db = client.db(config.mongoDb)
+    await db.collection('post').createIndex({ indexedAt: -1, cid: -1 })
     await db.collection('post').insertMany([
       {
         uri: 'at://example/1',
@@ -80,25 +81,25 @@ describe('Mongo MCP tools integration', () => {
   })
 
   afterAll(async () => {
-    await client.close()
-    await memoryServer.stop()
+    await client?.close()
+    await memoryServer?.stop()
   })
 
   test('find_many paginates with cursor tokens', async () => {
-    const tool = getTool('find_many')
-    const first = await tool.handler(
+    const first = await findManyTool.handler(
       {
         collection: 'post',
         filter: { algoTags: 'feed' },
         limit: 2,
         sort: { indexedAt: -1 },
+        hint: 'indexedAt_-1_cid_-1',
       },
       context,
     )
     expect(first.result.items).toHaveLength(2)
     expect(first.result.nextCursor).toBeDefined()
 
-    const second = await tool.handler(
+    const second = await findManyTool.handler(
       {
         collection: 'post',
         cursor: first.result.nextCursor,
@@ -107,11 +108,46 @@ describe('Mongo MCP tools integration', () => {
     )
     expect(second.result.items).toHaveLength(1)
     expect(second.result.nextCursor).toBeUndefined()
+    await expect(findManyTool.handler({
+      collection: 'post', cursor: first.result.nextCursor + 'x',
+    }, context)).rejects.toThrow(CursorError)
+  })
+
+  test('matches feed tags and a subset of authors', async () => {
+    const { result } = await countDocumentsTool.handler({
+      collection: 'post',
+      filter: { algoTags: { $in: ['feed'] }, author: { $in: ['did:example:1', 'did:example:3'] } },
+    }, context)
+    expect(result.count).toBe(2)
+  })
+
+  test('applies row restrictions to direct ID lookups', async () => {
+    const doc = await context.db.collection('post').findOne({ author: 'did:example:1' })
+    const args = { collection: 'post', id: doc!._id.toHexString() }
+    const restricted = { ...context, config: { ...config, rowLevelPredicate: { author: 'did:example:2' } } }
+    expect((await findOneByIdTool.handler(args, restricted)).result.item).toBeNull()
+    expect((await findOneByIdTool.handler(args, context)).result.item?.author).toBe('did:example:1')
+  })
+
+  test('limits aggregation rows and applies facet limits separately from the number of branches', async () => {
+    const restricted: ToolRuntimeContext = {
+      ...context,
+      config: { ...config, defaultLimit: 1, maxLimit: 2, maxFacetBranches: 1 },
+      redactionPolicy: { post: { fields: { author: { action: 'drop' } } } },
+    }
+    const args = { collection: 'post', pipeline: [{ $match: { algoTags: 'feed' } }] }
+    expect((await aggregateTool.handler(args, restricted)).result.returnedCount).toBe(2)
+    const summary = (limit?: number) => facetedSummaryTool.handler({
+      collection: 'post', facets: [{ name: 'recent', limit }],
+    }, restricted)
+    const { result } = await summary(2)
+    expect(result.facets.recent).toHaveLength(2)
+    expect(result.facets.recent[0]).not.toHaveProperty('author')
+    expect((await summary()).result.facets.recent).toHaveLength(1)
   })
 
   test('explain returns execution stats for find', async () => {
-    const tool = getTool('explain')
-    const result = await tool.handler(
+    const result = await explainTool.handler(
       {
         collection: 'post',
         operation: 'find',
@@ -123,8 +159,7 @@ describe('Mongo MCP tools integration', () => {
   })
 
   test('schema introspection caps sample size', async () => {
-    const tool = getTool('schema_introspection')
-    const result = await tool.handler(
+    const result = await schemaIntrospectionTool.handler(
       {
         collection: 'post',
         sampleSize: 200,

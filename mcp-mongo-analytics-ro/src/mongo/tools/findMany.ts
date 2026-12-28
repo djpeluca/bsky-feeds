@@ -17,9 +17,9 @@ const collectionsEnum = z.enum(Object.keys(COLLECTIONS) as [string, ...string[]]
 
 const inputSchema = z.object({
   collection: collectionsEnum,
-  filter: z.any().optional(),
-  projection: z.any().optional(),
-  sort: z.any().optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
+  projection: z.record(z.string(), z.unknown()).optional(),
+  sort: z.record(z.string(), z.unknown()).optional(),
   limit: z.number().int().positive().max(5000).optional(),
   skip: z.number().int().min(0).optional(),
   cursor: z.string().optional(),
@@ -27,7 +27,7 @@ const inputSchema = z.object({
 })
 
 const outputSchema = z.object({
-  items: z.array(z.record(z.any())),
+  items: z.array(z.record(z.string(), z.any())),
   nextCursor: z.string().optional(),
   limit: z.number(),
   returnedCount: z.number(),
@@ -40,6 +40,9 @@ export const findManyTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<t
   outputSchema,
   handler: async (input, context) => {
     const metadata = COLLECTIONS[input.collection as keyof typeof COLLECTIONS]
+    if (input.hint !== undefined && !metadata.allowedHints?.includes(input.hint)) {
+      throw new ValidationError('Unknown index hint')
+    }
 
     let rawFilter = input.filter ?? {}
     let rawSort = input.sort
@@ -52,7 +55,7 @@ export const findManyTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<t
       if (payload.collection !== input.collection) {
         throw new ValidationError('Cursor collection mismatch')
       }
-      rawFilter = (payload.filter as Record<string, unknown>) ?? {}
+      rawFilter = payload.filter
       rawSort = payload.sort
       rawProjection = payload.projection
       skip = payload.offset

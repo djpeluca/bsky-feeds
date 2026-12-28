@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { runReadCommand } from '../client.js'
 import { COLLECTIONS } from '../collections.js'
 import type { ToolDefinition } from '../../types.js'
 
@@ -13,7 +14,7 @@ const outputSchema = z.object({
   indexes: z.array(
     z.object({
       name: z.string(),
-      key: z.record(z.union([z.literal(1), z.literal(-1), z.number()])),
+      key: z.record(z.string(), z.union([z.literal(1), z.literal(-1), z.number()])),
       unique: z.boolean().optional(),
       sparse: z.boolean().optional(),
     }),
@@ -27,7 +28,7 @@ const outputSchema = z.object({
   }),
   validationRules: z
     .object({
-      validator: z.record(z.any()).nullable(),
+      validator: z.record(z.string(), z.any()).nullable(),
       validationLevel: z.string().nullable(),
       validationAction: z.string().nullable(),
     })
@@ -46,7 +47,7 @@ export const getCollectionMetadataTool: ToolDefinition<
     const collection = context.db.collection(input.collection)
     const [indexes, stats, collectionInfo] = await Promise.all([
       collection.indexes(),
-      collection.stats({ scale: 1 }),
+      runReadCommand(context.db, { collStats: input.collection, scale: 1 }),
       context.db.listCollections({ name: input.collection }, { nameOnly: false }).toArray(),
     ])
     const validation = collectionInfo[0]?.options
@@ -56,12 +57,12 @@ export const getCollectionMetadataTool: ToolDefinition<
     return {
       result: {
         collection: input.collection,
-        indexes: indexes.map((idx) => ({
+        indexes: indexes.flatMap((idx) => idx.name ? [{
           name: idx.name,
           key: idx.key as Record<string, number>,
           unique: idx.unique,
           sparse: idx.sparse,
-        })),
+        }] : []),
         stats: {
           documentCount: stats.count,
           avgDocumentSize: stats.avgObjSize ?? null,

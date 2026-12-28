@@ -3,10 +3,11 @@ import { COLLECTIONS } from '../collections.js'
 import type { ToolDefinition } from '../../types.js'
 import { sanitizeFilter } from '../validators.js'
 import { buildTimeseriesRollupPipeline } from '../pipelines.js'
+import { ValidationError } from '../../util/errors.js'
 
 const collectionsEnum = z.enum(Object.keys(COLLECTIONS) as [string, ...string[]])
 
-const dateInput = z.union([z.string().datetime(), z.number(), z.date()])
+const dateInput = z.union([z.string().datetime(), z.number()])
 
 const inputSchema = z.object({
   collection: collectionsEnum,
@@ -26,21 +27,20 @@ const inputSchema = z.object({
     )
     .min(1),
   groupBy: z.array(z.string().min(1)).max(5).optional(),
-  filter: z.any().optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
 })
 
 const outputSchema = z.object({
   buckets: z.array(
     z.object({
       bucket: z.string(),
-      group: z.record(z.any()).nullable(),
-      metrics: z.record(z.any()),
+      group: z.record(z.string(), z.any()).nullable(),
+      metrics: z.record(z.string(), z.any()),
     }),
   ),
 })
 
 function toDate(value: z.infer<typeof dateInput>): Date {
-  if (value instanceof Date) return value
   if (typeof value === 'number') return new Date(value)
   return new Date(Date.parse(value))
 }
@@ -55,6 +55,11 @@ export const timeseriesRollupTool: ToolDefinition<
   outputSchema,
   handler: async (input, context) => {
     const metadata = COLLECTIONS[input.collection as keyof typeof COLLECTIONS]
+    const fields = [input.timeField, ...(input.groupBy ?? []), ...input.metrics.map((metric) => metric.field)]
+    const hidden = context.redactionPolicy?.[input.collection]?.fields
+    if (hidden && fields.some((field) => Object.hasOwn(hidden, field))) {
+      throw new ValidationError('Redacted fields cannot be used in a rollup')
+    }
     const rawFilter = input.filter ?? {}
     const sanitizedFilter = Object.keys(rawFilter).length
       ? sanitizeFilter(rawFilter, metadata)
@@ -74,6 +79,7 @@ export const timeseriesRollupTool: ToolDefinition<
       context.config.rowLevelPredicate,
     )
 
+    pipeline.push({ $limit: context.config.maxLimit })
     const cursor = context.db.collection(input.collection).aggregate(pipeline, {
       maxTimeMS: context.config.maxTimeMS,
       allowDiskUse: context.config.allowDiskUse,

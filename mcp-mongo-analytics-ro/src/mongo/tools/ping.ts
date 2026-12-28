@@ -18,8 +18,6 @@ export const pingTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<typeo
     const start = performance.now()
     await context.db.command({ ping: 1 })
     const latency = performance.now() - start
-    context.metrics.incrementCounter('tool.ping.calls')
-    context.metrics.recordHistogram('tool.ping.latency', latency)
     return {
       result: {
         status: 'ok',

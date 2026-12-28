@@ -9,25 +9,26 @@ import {
 } from '../validators.js'
 import { appendRowLevelPredicate, buildFacetedSummaryPipeline } from '../pipelines.js'
 import { ValidationError } from '../../util/errors.js'
+import { redactDocuments } from '../../security/policy.js'
 
 const collectionsEnum = z.enum(Object.keys(COLLECTIONS) as [string, ...string[]])
 
 const facetSchema = z.object({
   name: z.string().min(1),
-  filter: z.any().optional(),
-  pipeline: z.array(z.record(z.any())).optional(),
-  sort: z.any().optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
+  pipeline: z.array(z.record(z.string(), z.any())).optional(),
+  sort: z.record(z.string(), z.unknown()).optional(),
   limit: z.number().int().positive().max(5000).optional(),
 })
 
 const inputSchema = z.object({
   collection: collectionsEnum,
-  baseFilter: z.any().optional(),
+  baseFilter: z.record(z.string(), z.unknown()).optional(),
   facets: z.array(facetSchema).min(1),
 })
 
 const outputSchema = z.object({
-  facets: z.record(z.array(z.record(z.any()))),
+  facets: z.record(z.string(), z.array(z.record(z.string(), z.any()))),
 })
 
 export const facetedSummaryTool: ToolDefinition<
@@ -46,20 +47,23 @@ export const facetedSummaryTool: ToolDefinition<
       )
     }
     const allowedCollections = new Set(Object.keys(COLLECTIONS))
+    const allowedStages = new Set(context.config.allowedAggregateStages)
+    allowedStages.delete('$facet')
     const baseFilter = input.baseFilter ? sanitizeFilter(input.baseFilter, metadata) : {}
     const effectiveBaseFilter = appendRowLevelPredicate(baseFilter, context.config.rowLevelPredicate) ?? {}
 
     const facets = input.facets.map((facet) => {
+      if ((facet.pipeline?.length ?? 0) > context.config.maxFacetPipelineLength) {
+        throw new ValidationError('Facet pipeline is too long')
+      }
       const match = facet.filter ? sanitizeFilter(facet.filter, metadata) : undefined
-      const sanitizedLimit = facet.limit
-        ? validatePagination(facet.limit, context.config.maxLimit, context.config.maxLimit)
-        : undefined
+      const sanitizedLimit = validatePagination(facet.limit, context.config.maxLimit, context.config.defaultLimit)
       const sanitizedSort = facet.sort ? normalizeSort(facet.sort, metadata) : undefined
       const sanitizedPipeline = facet.pipeline
         ? validateAggregatePipeline(
             facet.pipeline,
             metadata,
-            context.config.allowedAggregateStages,
+            allowedStages,
             allowedCollections,
             {
               maxFacets: context.config.maxFacetBranches,
@@ -76,20 +80,7 @@ export const facetedSummaryTool: ToolDefinition<
       }
     })
 
-    const summaryPipeline = buildFacetedSummaryPipeline(
-      metadata,
-      {
-        baseFilter: effectiveBaseFilter,
-        facets: facets.map((facet) => ({
-          name: facet.name,
-          match: facet.match,
-          pipeline: facet.pipeline,
-          sort: facet.sort,
-          limit: facet.limit,
-        })),
-      },
-      context.config.maxFacetBranches,
-    )
+    const summaryPipeline = buildFacetedSummaryPipeline({ baseFilter: effectiveBaseFilter, facets })
 
     const cursor = context.db.collection(input.collection).aggregate(summaryPipeline, {
       maxTimeMS: context.config.maxTimeMS,
@@ -97,7 +88,11 @@ export const facetedSummaryTool: ToolDefinition<
     })
 
     const [doc] = await cursor.toArray()
-    const facetsResult = doc ?? {}
+    const facetsResult = Object.fromEntries(
+      Object.entries(doc ?? {}).map(([name, rows]) => [
+        name, redactDocuments(input.collection, rows, context.redactionPolicy),
+      ]),
+    )
 
     return {
       result: {

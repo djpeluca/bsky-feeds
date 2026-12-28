@@ -18,12 +18,12 @@ const collectionSchema = z.object({
   name: z.string(),
   description: z.string(),
   allowedSortFields: z.array(z.string()),
-  defaultSort: z.record(z.number()).optional(),
+  defaultSort: z.record(z.string(), z.number()).optional(),
   indexes: z
     .array(
       z.object({
         name: z.string(),
-        key: z.record(z.number()),
+        key: z.record(z.string(), z.number()),
         description: z.string().optional(),
       }),
     )

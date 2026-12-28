@@ -11,12 +11,12 @@ const collectionsEnum = z.enum(collections)
 
 const inputSchema = z.object({
   collection: collectionsEnum,
-  pipeline: z.array(z.record(z.any())).min(1),
+  pipeline: z.array(z.record(z.string(), z.any())).min(1),
   allowDiskUse: allowDiskUseSchema.optional(),
 })
 
 const outputSchema = z.object({
-  items: z.array(z.record(z.any())),
+  items: z.array(z.record(z.string(), z.any())),
   returnedCount: z.number(),
 })
 
@@ -35,6 +35,7 @@ export const aggregateTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<
       allowedCollections,
       {
         maxFacets: context.config.maxFacetBranches,
+        maxRows: context.config.maxLimit,
         maxFacetPipelineLength: context.config.maxFacetPipelineLength,
       },
     )
@@ -57,16 +58,16 @@ export const aggregateTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<
       throw new ValidationError('allowDiskUse is disabled by server policy')
     }
 
+    pipeline.push({ $limit: context.config.maxLimit })
     const cursor = context.db.collection(input.collection).aggregate(pipeline, {
       allowDiskUse,
       maxTimeMS: context.config.maxTimeMS,
     })
 
     const documents = await cursor.toArray()
-    const capped = documents.slice(0, context.config.maxLimit)
     const redacted = redactDocuments(
       input.collection,
-      capped as Record<string, unknown>[],
+      documents,
       context.redactionPolicy,
     )
 

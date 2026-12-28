@@ -7,14 +7,17 @@ import type { TokenBucketRateLimiter } from './util/rateLimiter.js'
 import type { MetricsRegistry } from './util/metrics.js'
 import type { CollectionMetadata, CollectionName } from './mongo/collections.js'
 
-export interface ToolRuntimeContext {
-  config: AppConfig
-  db: Db
+export interface RequestContext {
   logger: Logger
   requestId: string
-  redactionPolicy?: RedactionPolicy
   rateLimiter: TokenBucketRateLimiter
   metrics: MetricsRegistry
+}
+
+export interface ToolRuntimeContext extends RequestContext {
+  config: AppConfig
+  db: Db
+  redactionPolicy?: RedactionPolicy
   collections: Record<CollectionName, CollectionMetadata<any>>
 }
 
@@ -30,12 +33,10 @@ export interface ToolExecutionResult<T> {
   audit?: ToolAuditInfo
 }
 
-export type ToolHandler<I, O> = (input: I, context: ToolRuntimeContext) => Promise<ToolExecutionResult<O>>
-
-export interface ToolDefinition<I = unknown, O = unknown> {
+export interface ToolDefinition<I = unknown, O = unknown, Context = ToolRuntimeContext> {
   name: string
   description: string
   inputSchema: z.ZodType<I>
   outputSchema: z.ZodType<O>
-  handler: ToolHandler<I, O>
+  handler: (input: I, context: Context) => Promise<ToolExecutionResult<O>>
 }

@@ -20,11 +20,11 @@ const envSchema = z.object({
   READ_PREFERENCE: readPreferenceEnum.default('secondaryPreferred'),
   READ_CONCERN: readConcernEnum.default('majority'),
   DEFAULT_LIMIT: z.coerce.number().int().positive().default(100),
-  MAX_LIMIT: z.coerce.number().int().positive().default(5000),
+  MAX_LIMIT: z.coerce.number().int().positive().max(5000).default(5000),
   MAX_TIME_MS: z.coerce.number().int().positive().default(15000),
   ALLOW_DISK_USE: boolString,
   ENABLE_ATLAS_SEARCH: boolString,
-  ENABLE_EXPLAIN: boolString.default('true'),
+  ENABLE_EXPLAIN: boolString.default(true),
   CURSOR_SECRET: z.string().min(16),
   RATE_LIMIT_TOKENS: z.coerce.number().int().positive().default(30),
   RATE_LIMIT_REFILL_MS: z.coerce.number().int().positive().default(60000),
@@ -41,7 +41,7 @@ export interface AppConfig {
   mongoUri: string
   mongoDb: string
   readPreference: ReadPreferenceMode
-  readConcern: string
+  readConcern: z.infer<typeof readConcernEnum>
   defaultLimit: number
   maxLimit: number
   maxTimeMS: number
@@ -89,13 +89,27 @@ export function loadConfig(): AppConfig {
   const env = parsed.data
   const allowedStages = parseAllowedStages(env.ALLOWED_AGG_STAGES)
   const stageSet = new Set(allowedStages ?? defaultAllowedStages)
+  for (const stage of stageSet) {
+    if (!defaultAllowedStages.includes(stage)) {
+      throw new ConfigError(`Unsupported read-only aggregation stage: ${stage}`)
+    }
+  }
   const rowLevelPredicate = parseRowLevelPredicate(env.ROW_LEVEL_PREDICATE_JSON)
+  // A lookup reads the joined collection independently of the initial match.
+  if (rowLevelPredicate || env.REDACTION_POLICY_PATH) stageSet.delete('$lookup')
+  // Top-level redaction cannot follow user expressions that rename or nest fields.
+  if (env.REDACTION_POLICY_PATH) {
+    const safeStages = new Set(['$match', '$project', '$sort', '$limit', '$skip', '$sample', '$count'])
+    for (const stage of stageSet) {
+      if (!safeStages.has(stage)) stageSet.delete(stage)
+    }
+  }
   return {
     mongoUri: env.MONGO_URI,
     mongoDb: env.MONGO_DB,
     readPreference: env.READ_PREFERENCE,
     readConcern: env.READ_CONCERN,
-    defaultLimit: env.DEFAULT_LIMIT,
+    defaultLimit: Math.min(env.DEFAULT_LIMIT, env.MAX_LIMIT),
     maxLimit: env.MAX_LIMIT,
     maxTimeMS: env.MAX_TIME_MS,
     allowDiskUse: env.ALLOW_DISK_USE,
@@ -133,7 +147,7 @@ function parseRowLevelPredicate(raw?: string): Document | undefined {
   if (!raw) return undefined
   try {
     const parsed = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new Error('Row level predicate must be an object')
     }
     return parsed as Document

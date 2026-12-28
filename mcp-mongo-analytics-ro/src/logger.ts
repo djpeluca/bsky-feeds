@@ -10,7 +10,7 @@ export const logger = pino({
     service: 'mcp-mongo-analytics-ro',
   },
   timestamp: pino.stdTimeFunctions.isoTime,
-})
+}, process.stderr)
 
 export function createRequestLogger(requestId: string) {
   return logger.child({ requestId })

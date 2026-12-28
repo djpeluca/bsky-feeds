@@ -9,7 +9,8 @@ export default defineConfig({
     coverage: {
       reporter: ['text', 'lcov']
     },
-    hookTimeout: 30000,
+    // The first integration run may have to download the MongoDB binary.
+    hookTimeout: 180000,
     testTimeout: 30000
   }
 })

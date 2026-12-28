@@ -9,7 +9,7 @@ const collectionsEnum = z.enum(Object.keys(COLLECTIONS) as [string, ...string[]]
 const inputSchema = z.object({
   collection: collectionsEnum,
   sampleSize: z.number().int().positive().max(200).default(100),
-  filter: z.any().optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
 })
 
 const fieldProfileSchema = z.object({

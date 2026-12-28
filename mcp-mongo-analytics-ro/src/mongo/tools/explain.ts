@@ -16,10 +16,10 @@ const inputSchema = z
   .object({
     collection: collectionsEnum,
     operation: z.enum(['find', 'aggregate']),
-    filter: z.any().optional(),
-    sort: z.any().optional(),
+    filter: z.record(z.string(), z.unknown()).optional(),
+    sort: z.record(z.string(), z.unknown()).optional(),
     limit: z.number().int().positive().max(5000).optional(),
-    pipeline: z.array(z.record(z.any())).optional(),
+    pipeline: z.array(z.record(z.string(), z.any())).optional(),
   })
   .refine((value) => {
     if (value.operation === 'find') {
@@ -32,7 +32,7 @@ const inputSchema = z
   }, 'Invalid explain payload')
 
 const outputSchema = z.object({
-  explanation: z.record(z.any()),
+  explanation: z.record(z.string(), z.any()),
 })
 
 export const explainTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
@@ -54,6 +54,7 @@ export const explainTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<ty
       const cursor = context.db.collection(input.collection).find(effectiveFilter, {
         sort: normalizedSort ?? undefined,
         limit,
+        maxTimeMS: context.config.maxTimeMS,
       })
       const explanation = await cursor.explain('executionStats')
       return {
@@ -75,6 +76,7 @@ export const explainTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<ty
       allowedCollections,
       {
         maxFacets: context.config.maxFacetBranches,
+        maxRows: context.config.maxLimit,
         maxFacetPipelineLength: context.config.maxFacetPipelineLength,
       },
     )
