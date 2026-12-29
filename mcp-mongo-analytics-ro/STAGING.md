@@ -11,7 +11,7 @@ The baseline is [PR #436](https://github.com/djpeluca/bsky-feeds/pull/436) at `1
 
 ## Reproduce
 
-From this directory, run the following with Node.js 20.19 or later.
+From this directory, run the following with Node.js 24.
 
 ```sh
 npm ci --ignore-scripts

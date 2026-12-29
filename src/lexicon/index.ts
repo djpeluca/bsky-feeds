@@ -5,7 +5,7 @@ import {
   createServer as createXrpcServer,
   Server as XrpcServer,
   Options as XrpcOptions,
-  AuthVerifier,
+  MethodAuthVerifier as AuthVerifier,
   StreamAuthVerifier,
 } from '@atproto/xrpc-server'
 import { schemas } from './lexicons'

@@ -4,7 +4,7 @@ An MCP client launches this Node.js process over [stdio](https://modelcontextpro
 
 ## Try it locally
 
-Run these commands in `mcp-mongo-analytics-ro` with Node.js 20.19 or later. Node 22 is used for the container.
+Run these commands in `mcp-mongo-analytics-ro` with Node.js 24. Node 24 is used for the container.
 
 ```sh
 npm ci --ignore-scripts

@@ -24,12 +24,12 @@
   },
   "dependencies": {
     "@atcute/client": "^2.0.6",
-    "@atproto/api": "^0.13.11",
-    "@atproto/identity": "^0.4.12",
-    "@atproto/lexicon": "^0.4.1",
-    "@atproto/repo": "^0.5.0",
-    "@atproto/syntax": "^0.3.0",
-    "@atproto/xrpc-server": "^0.7.1",
+    "@atproto/api": "0.34.3",
+    "@atproto/identity": "0.6.0",
+    "@atproto/lexicon": "0.7.25",
+    "@atproto/repo": "0.13.0",
+    "@atproto/syntax": "0.8.0",
+    "@atproto/xrpc-server": "0.13.25",
     "@skyware/jetstream": "^0.2.0",
     "dotenv": "^16.4.5",
     "express": "^4.22.3",
@@ -44,9 +44,12 @@
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "@types/node": "^20.17.6",
+    "@types/node": "^24.0.0",
     "tsc-alias": "1.8.10",
     "tsx": "^4.23.16",
     "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

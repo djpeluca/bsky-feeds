@@ -200,6 +200,19 @@ test('Jetstream create, replay and delete reach all nine XRPC feeds', async t =>
   assert.ok(!reply.algoTags.includes('external'))
 })
 
+test('webhook payload includes SDK image views and ignores other embed types', async () => {
+  const { getPostAsWebhookPayload } = await import('../dist/addn/getPostAsWebhookPayload.js')
+  const uri = 'at://did:example:owner/app.bsky.feed.post/sample'
+  const image = { alt: 'example', fullsize: 'https://example.com/image.jpg' }
+  const post = { author: { did: 'did:example:owner' }, record: { text: 'sample' },
+    embed: { $type: 'app.bsky.embed.images#view', images: [image] } }
+  const agent = { app: { bsky: { feed: { getPosts: async () => ({ data: { posts: [post] } }) } } } }
+  const payload = await getPostAsWebhookPayload(uri, agent)
+  assert.equal(payload.embeds[1].image.url, image.fullsize)
+  post.embed = { $type: 'app.bsky.embed.video#view' }
+  assert.equal((await getPostAsWebhookPayload(uri, agent)).embeds.length, 1)
+})
+
 test('Bluesky agent validates paginated list membership and rejects malformed posts', async t => {
   const { BskyAgent } = await import('@atproto/api')
   const { getListMembers } = await import('../dist/addn/getListMembers.js')
