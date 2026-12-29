@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import express from 'express'
 import { createRequire } from 'node:module'
 import { after, before, test } from 'node:test'
 
@@ -102,4 +104,40 @@ test('filters apply on subsequent pages and malformed cursors fail closed', asyn
   assert.equal(first.cursor, '4::c')
   assert.equal((await page({ ...filter, cursor: first.cursor })).feed[0].post, 'at://fixture/safe2')
   assert.equal((await page({ nsfwOnly: true })).feed[0].post, 'at://fixture/adult')
+})
+
+test('Jetstream-style bulk writes and feed HTTP pagination work together', async t => {
+  const { createServer } = await import('../dist/lexicon/index.js')
+  const { default: register } = await import('../dist/methods/feed-generation.js')
+  const { DidResolver, MemoryCache } = await import('@atproto/identity')
+  const rpc = createServer({ validateResponse: true })
+  register(rpc, { db, didResolver: new DidResolver({ didCache: new MemoryCache() }) })
+  const http = express().use(rpc.xrpc.router).listen(0, '127.0.0.1')
+  t.after(() => http.close())
+  await once(http, 'listening')
+  const uri = 'at://did:example:fixture/app.bsky.feed.post/http'
+  const filter = { uri }
+  const update = { $set: { indexedAt: 1000, cid: 'bafyhttp', algoTags: ['ai'] } }
+  const secondUri = uri + '2'
+  await db.bulkWrite('post', [
+    { updateOne: { filter, update, upsert: true } },
+    { insertOne: { document: { ...update.$set, uri: secondUri, indexedAt: 900 } } },
+  ])
+  const params = new URLSearchParams({
+    feed: 'at://did:example:fixture/app.bsky.feed.generator/ai', limit: '1',
+  })
+  const page = async () => {
+    const response = await fetch(
+      `http://127.0.0.1:${http.address().port}/xrpc/app.bsky.feed.getFeedSkeleton?${params}`,
+    )
+    const body = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(body))
+    return body
+  }
+  const first = await page()
+  assert.equal(first.feed[0].post, uri)
+  params.set('cursor', first.cursor)
+  assert.equal((await page()).feed[0].post, secondUri)
+  await db.bulkWrite('post', [{ deleteOne: { filter } }])
+  assert.equal(await db.getPostForURI(uri), null)
 })
