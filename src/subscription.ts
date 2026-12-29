@@ -78,97 +78,7 @@ export class StreamSubscription {
       // No longer pre-fetching posts - all posts will come from firehose
       console.log(`[Subscription] Using firehose subscription for all posts`)
 
-      // Handle new posts from Bluesky real-time feed
-      this.jetstream.onCreate("app.bsky.feed.post", async (event) => {
-        const postStartTime = Date.now()
-        this.postCount++
-        
-        try {
-          // Ensure all managers are ready before processing
-          await Promise.all(this.algoManagers.map((manager) => manager.ready()))
-
-          // Extract post data from Bluesky event
-          const record = event.commit.record as { text?: string; createdAt?: string; embed?: { images?: any[] }; likeCount?: number; repostCount?: number; replyCount?: number; tags?: string[] };
-          const post = {
-            _id: null,
-            uri: `at://${event.did}/${event.commit.collection}/${event.commit.rkey}`,
-            cid: event.commit.cid,
-            author: event.did,
-            text: record?.text ?? '',
-            createdAt: new Date(record?.createdAt ?? Date.now()).getTime(),
-            indexedAt: new Date().getTime(),
-            hasImage: Boolean(record?.embed?.images),
-            likeCount: record?.likeCount ?? 0,
-            repostCount: record?.repostCount ?? 0,
-            replyCount: record?.replyCount ?? 0,
-            algoTags: null,
-            tags: Array.isArray(record?.tags) ? record.tags : [],
-          }
-
-          // Process post through all algorithm managers to determine which feeds it belongs to
-          const algoTagsPromises = this.algoManagers.map(async (manager) => {
-            try {
-              const includeAlgo = await manager.filter_post(post)
-              return includeAlgo ? manager.name : null
-            } catch (err) {
-              console.error(`[Subscription] ${manager.name}: filter failed for post ${post.uri}:`, err)
-              this.consecutiveErrors++
-              return null
-            }
-          })
-
-          const algoTags = (await Promise.all(algoTagsPromises)).filter(tag => tag !== null)
-          if (algoTags.length === 0) {
-            // Post doesn't match any algorithm criteria
-            return
-          }
-
-          // Generate unique hash for post storage
-          const hash = crypto
-            .createHash('shake256', { outputLength: 12 })
-            .update(post.uri)
-            .digest('hex')
-            .toString()
-
-          const to_insert = {
-            ...post,
-            _id: hash,
-            algoTags,
-            earliestCreatedIndexedAt: Math.min(post.createdAt, post.indexedAt),
-          }
-
-          // Store post in database
-          await this.db.replaceOneURI('post', to_insert.uri, to_insert)
-          
-          this.lastPostTime = Date.now()
-          this.consecutiveErrors = 0 // Reset error counter on success
-          
-          // Log every 100th post to monitor processing health without flooding logs
-          if (this.postCount % 100 === 0) {
-            const processingTime = Date.now() - postStartTime
-            console.log(`[Subscription] Processed ${this.postCount} posts, last batch: ${algoTags.join(', ')} in ${processingTime}ms`)
-          }
-          
-        } catch (error) {
-          console.error(`[Subscription] Error processing post:`, error)
-          this.consecutiveErrors++
-          
-          // Alert if we have many consecutive errors (potential rate limiting)
-          if (this.consecutiveErrors >= 5) {
-            console.error(`[Subscription] WARNING: ${this.consecutiveErrors} consecutive errors - possible rate limiting or connection issues`)
-          }
-        }
-      })
-
-      // Handle post deletions from Bluesky
-      this.jetstream.onDelete("app.bsky.feed.post", async (event) => {
-        try {
-          const uri = `at://${event.did}/${event.commit.collection}/${event.commit.rkey}`
-          await this.db.deleteManyURI('post', [uri])
-        } catch (error) {
-          console.error(`[Subscription] Error deleting post:`, error)
-        }
-      })
+      this.registerPostHandlers()
 
       // Start the Jetstream WebSocket connection to Bluesky
       console.log(`[Subscription] Starting Jetstream connection...`)
@@ -184,6 +94,110 @@ export class StreamSubscription {
       console.error(`[Subscription] Failed to start subscription service:`, error)
       throw error
     }
+  }
+
+  private registerPostHandlers() {
+    // Handle new posts from Bluesky real-time feed
+    this.jetstream.onCreate("app.bsky.feed.post", async (event) => {
+      const postStartTime = Date.now()
+      this.postCount++
+
+      try {
+        // Ensure all managers are ready before processing
+        await Promise.all(this.algoManagers.map((manager) => manager.ready()))
+
+        // Extract post data from Bluesky event
+        const record = event.commit.record as {
+          text?: string
+          createdAt?: string
+          embed?: { images?: any[] }
+          likeCount?: number
+          repostCount?: number
+          replyCount?: number
+          tags?: string[]
+          reply?: { root?: { uri?: string }; parent?: { uri?: string } }
+        }
+        const post = {
+          _id: null,
+          uri: `at://${event.did}/${event.commit.collection}/${event.commit.rkey}`,
+          cid: event.commit.cid,
+          author: event.did,
+          replyRoot: record?.reply?.root?.uri ?? record?.reply?.parent?.uri ?? null,
+          text: record?.text ?? '',
+          createdAt: new Date(record?.createdAt ?? Date.now()).getTime(),
+          indexedAt: new Date().getTime(),
+          hasImage: Boolean(record?.embed?.images),
+          likeCount: record?.likeCount ?? 0,
+          repostCount: record?.repostCount ?? 0,
+          replyCount: record?.replyCount ?? 0,
+          algoTags: null,
+          tags: Array.isArray(record?.tags) ? record.tags : [],
+        }
+
+        // Process post through all algorithm managers to determine which feeds it belongs to
+        const algoTagsPromises = this.algoManagers.map(async (manager) => {
+          try {
+            const includeAlgo = await manager.filter_post(post)
+            return includeAlgo ? manager.name : null
+          } catch (err) {
+            console.error(`[Subscription] ${manager.name}: filter failed for post ${post.uri}:`, err)
+            this.consecutiveErrors++
+            return null
+          }
+        })
+
+        const algoTags = (await Promise.all(algoTagsPromises)).filter(tag => tag !== null)
+        if (algoTags.length === 0) {
+          // Post doesn't match any algorithm criteria
+          return
+        }
+
+        // Generate unique hash for post storage
+        const hash = crypto
+          .createHash('shake256', { outputLength: 12 })
+          .update(post.uri)
+          .digest('hex')
+          .toString()
+
+        const to_insert = {
+          ...post,
+          _id: hash,
+          algoTags,
+          earliestCreatedIndexedAt: Math.min(post.createdAt, post.indexedAt),
+        }
+
+        // Store post in database
+        await this.db.replaceOneURI('post', to_insert.uri, to_insert)
+
+        this.lastPostTime = Date.now()
+        this.consecutiveErrors = 0 // Reset error counter on success
+
+        // Log every 100th post to monitor processing health without flooding logs
+        if (this.postCount % 100 === 0) {
+          const processingTime = Date.now() - postStartTime
+          console.log(`[Subscription] Processed ${this.postCount} posts, last batch: ${algoTags.join(', ')} in ${processingTime}ms`)
+        }
+
+      } catch (error) {
+        console.error(`[Subscription] Error processing post:`, error)
+        this.consecutiveErrors++
+
+        // Alert if we have many consecutive errors (potential rate limiting)
+        if (this.consecutiveErrors >= 5) {
+          console.error(`[Subscription] WARNING: ${this.consecutiveErrors} consecutive errors - possible rate limiting or connection issues`)
+        }
+      }
+    })
+
+    // Handle post deletions from Bluesky
+    this.jetstream.onDelete("app.bsky.feed.post", async (event) => {
+      try {
+        const uri = `at://${event.did}/${event.commit.collection}/${event.commit.rkey}`
+        await this.db.deleteManyURI('post', [uri])
+      } catch (error) {
+        console.error(`[Subscription] Error deleting post:`, error)
+      }
+    })
   }
 
   private startHealthMonitoring() {

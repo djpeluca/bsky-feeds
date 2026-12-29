@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { createServer as createHttpServer } from 'node:http'
 import express from 'express'
 import { createRequire } from 'node:module'
 import { after, before, test } from 'node:test'
@@ -20,6 +21,7 @@ before(async () => {
   // Set the connection before importing any module with the DB singleton.
   process.env.FEEDGEN_MONGODB_CONNECTION_STRING = server.getUri('feed_tests')
   process.env.SECRET_NAME = 'external'
+  process.env.RATE_LIMIT_MAX_RETRIES = '0'
   db = (await import('../dist/db/dbClient.js')).default
   await db.init()
   posts = db.client.db().collection('post')
@@ -140,4 +142,94 @@ test('Jetstream-style bulk writes and feed HTTP pagination work together', async
   assert.equal((await page()).feed[0].post, secondUri)
   await db.bulkWrite('post', [{ deleteOne: { filter } }])
   assert.equal(await db.getPostForURI(uri), null)
+})
+
+test('Jetstream create, replay and delete reach all nine XRPC feeds', async t => {
+  const { StreamSubscription } = await import('../dist/subscription.js')
+  const { createServer } = await import('../dist/lexicon/index.js')
+  const { default: register } = await import('../dist/methods/feed-generation.js')
+  const rpc = createServer({ validateResponse: true })
+  register(rpc, { db })
+  const http = express().use(rpc.xrpc.router).listen(0, '127.0.0.1')
+  t.after(() => http.close())
+  await once(http, 'listening')
+
+  // Capture the actual callbacks without opening the firehose or starting background jobs.
+  const callbacks = {}
+  const collection = 'app.bsky.feed.post'
+  const stream = new StreamSubscription(db)
+  stream.jetstream = {
+    onCreate: (type, fn) => { callbacks['create:' + type] = fn },
+    onDelete: (type, fn) => { callbacks['delete:' + type] = fn },
+  }
+  const tags = Object.keys(algos)
+  assert.equal(tags.length, 9)
+  const did = 'did:plc:abcdefghijklmnopqrstuvwx'
+  assert.equal(stream.algoManagers.length, 9)
+  for (const manager of stream.algoManagers) {
+    manager.ready = async () => true
+    manager.authorSet?.add(did)
+    if (manager.name === 'external') manager.follows = [did]
+  }
+  stream.registerPostHandlers()
+  const event = { did, commit: { collection, rkey: 'sample', cid: 'bafysample',
+    record: { text: 'Washington Aguerre', createdAt: '2025-01-01T00:00:00Z' } } }
+  const uri = `at://${did}/${collection}/sample`
+  await callbacks['create:' + collection](event)
+  await callbacks['create:' + collection](event)
+  assert.equal(await posts.countDocuments({ uri }), 1)
+  assert.deepEqual((await db.getPostForURI(uri)).algoTags, tags)
+  for (const tag of tags) {
+    const params = new URLSearchParams({
+      feed: 'at://did:example:fixture/app.bsky.feed.generator/' + tag, limit: '1',
+    })
+    const url = `http://127.0.0.1:${http.address().port}/xrpc/app.bsky.feed.getFeedSkeleton`
+    const response = await fetch(url + '?' + params)
+    assert.equal(response.status, 200, tag)
+    assert.deepEqual((await response.json()).feed, [{ post: uri }], tag)
+    params.set('limit', '101')
+    assert.equal((await fetch(url + '?' + params)).status, 400, tag)
+  }
+  await callbacks['delete:' + collection](event)
+  assert.equal(await db.getPostForURI(uri), null)
+  event.commit.rkey = 'reply'
+  event.commit.record.reply = { root: { uri }, parent: { uri } }
+  await callbacks['create:' + collection](event)
+  const reply = await db.getPostForURI(`at://${did}/${collection}/reply`)
+  assert.equal(reply.replyRoot, uri)
+  assert.ok(!reply.algoTags.includes('external'))
+})
+
+test('Bluesky agent validates paginated list membership and rejects malformed posts', async t => {
+  const { BskyAgent } = await import('@atproto/api')
+  const { getListMembers } = await import('../dist/addn/getListMembers.js')
+  const creator = { did: 'did:example:owner', handle: 'owner.example.com' }
+  const uri = 'at://did:example:owner/app.bsky.graph.list/members'
+  const list = { uri, cid: 'bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    creator, name: 'Test', purpose: 'app.bsky.graph.defs#curatelist',
+    indexedAt: '2025-01-01T00:00:00Z' }
+  const cursors = []
+  const http = createHttpServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost')
+    res.setHeader('content-type', 'application/json')
+    if (url.pathname === '/xrpc/app.bsky.feed.getPosts') {
+      return res.end(JSON.stringify({ posts: 123 }))
+    }
+    if (url.pathname !== '/xrpc/app.bsky.graph.getList' || url.searchParams.get('list') !== uri) {
+      res.statusCode = 400
+      return res.end('{}')
+    }
+    cursors.push(url.searchParams.get('cursor'))
+    const n = cursors.length
+    const subject = { did: 'did:example:user' + n, handle: 'user' + n + '.example.com' }
+    const items = [{ uri: 'at://did:example:owner/app.bsky.graph.listitem/' + n, subject }]
+    res.end(JSON.stringify({ list, items, cursor: n === 1 ? 'next' : undefined }))
+  }).listen(0, '127.0.0.1')
+  t.after(() => http.close())
+  await once(http, 'listening')
+  const agent = new BskyAgent({ service: `http://127.0.0.1:${http.address().port}` })
+  assert.deepEqual(await getListMembers(uri, agent), ['did:example:user1', 'did:example:user2'])
+  assert.deepEqual(cursors, [null, 'next'])
+  await assert.rejects(agent.getPosts({ uris: ['at://did:example:owner/app.bsky.feed.post/test'] }),
+    /invalid response/i)
 })
