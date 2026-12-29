@@ -44,6 +44,7 @@ describe('Mongo MCP tools integration', () => {
     await client.connect()
     const db = client.db(config.mongoDb)
     await db.collection('post').createIndex({ indexedAt: -1, cid: -1 })
+    await db.collection('post').createIndex({ algoTags: 1, indexedAt: -1, cid: -1 })
     await db.collection('post').insertMany([
       {
         uri: 'at://example/1',
@@ -83,6 +84,16 @@ describe('Mongo MCP tools integration', () => {
   afterAll(async () => {
     await client?.close()
     await memoryServer?.stop()
+  })
+
+  test('accepts the compound pagination index and rejects retired or malformed hints', async () => {
+    const query = { collection: 'post', filter: { algoTags: 'feed' } }
+    const hint = 'algoTags_1_indexedAt_-1_cid_-1'
+    const page = await findManyTool.handler({ ...query, hint }, context)
+    expect(page.result.items).toHaveLength(2)
+    for (const bad of ['algoTags_1', 'author_1', 'indexedAt  _1_author_1']) {
+      await expect(findManyTool.handler({ ...query, hint: bad }, context)).rejects.toThrow('Unknown index hint')
+    }
   })
 
   test('find_many paginates with cursor tokens', async () => {

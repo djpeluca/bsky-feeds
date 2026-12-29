@@ -40,7 +40,7 @@ export const findManyTool: ToolDefinition<z.infer<typeof inputSchema>, z.infer<t
   outputSchema,
   handler: async (input, context) => {
     const metadata = COLLECTIONS[input.collection as keyof typeof COLLECTIONS]
-    if (input.hint !== undefined && !metadata.allowedHints?.includes(input.hint)) {
+    if (input.hint !== undefined && !metadata.indexes?.some(index => index.name === input.hint)) {
       throw new ValidationError('Unknown index hint')
     }
 

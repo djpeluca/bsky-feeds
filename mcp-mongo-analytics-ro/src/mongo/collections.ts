@@ -64,7 +64,6 @@ export interface CollectionMetadata<T> {
   analyticsTags?: string[]
   allowedSortFields: (keyof Partial<T> & string)[]
   defaultSort?: Record<string, 1 | -1>
-  allowedHints?: string[]
   indexes?: { name: string; key: Record<string, 1 | -1>; description?: string }[]
 }
 
@@ -161,12 +160,12 @@ export const COLLECTIONS: Record<CollectionName, CollectionMetadata<Collections[
     analyticsTags: ['postCount', 'uniqueAuthors', 'timeDistribution'],
     allowedSortFields: ['indexedAt', 'sort_weight', 'likeCount', 'repostCount', 'replyCount', 'quoteCount'],
     defaultSort: { indexedAt: -1, cid: -1 },
-    allowedHints: ['indexedAt_-1_cid_-1', 'algoTags_1', 'uri_1', 'author_1'],
     indexes: [
+      { name: 'algoTags_1_indexedAt_-1_cid_-1', key: { algoTags: 1, indexedAt: -1, cid: -1 } },
+      { name: 'algoTags_1_indexedAt_1', key: { algoTags: 1, indexedAt: 1 } },
+      { name: 'algoTags_1_indexedAt_1_author_1', key: { algoTags: 1, indexedAt: 1, author: 1 } },
       { name: 'indexedAt_-1_cid_-1', key: { indexedAt: -1, cid: -1 } },
-      { name: 'algoTags_1', key: { algoTags: 1 } },
       { name: 'uri_1', key: { uri: 1 } },
-      { name: 'author_1', key: { author: 1 } },
     ],
   },
 }

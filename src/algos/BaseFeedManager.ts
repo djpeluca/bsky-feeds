@@ -1,6 +1,5 @@
 // src/algos/BaseFeedManager.ts
 import { AlgoManager } from '../addn/algoManager'
-import { safeAddToSet } from '../util/safeAddToSet'
 import dbClient from '../db/dbClient'
 import getListMembers from '../addn/getListMembers'
 import dotenv from 'dotenv'
@@ -171,16 +170,6 @@ export abstract class BaseFeedManager extends AlgoManager {
     
     console.log(`[${this.name}] Added ${new_authors.length} new authors to tracking list`)
     console.log(`[${this.name}] Posts will be added from firehose subscription as they are created`)
-  }
-
-  protected async filterPostsBatch(posts: any[]): Promise<any[]> {
-    const validPosts: any[] = []
-    for (const post of posts) {
-      if (await this.filter_post(post)) {
-        validPosts.push(post)
-      }
-    }
-    return validPosts
   }
 
   public abstract filter_post(post: any): Promise<Boolean>
