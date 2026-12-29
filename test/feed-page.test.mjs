@@ -144,6 +144,16 @@ test('Jetstream-style bulk writes and feed HTTP pagination work together', async
   assert.equal(await db.getPostForURI(uri), null)
 })
 
+test('Jetstream errors leave the subscription available for reconnect', async t => {
+  const { StreamSubscription } = await import('../dist/subscription.js')
+  const stream = new StreamSubscription(db)
+  const log = t.mock.method(console, 'error', () => {})
+  stream.jetstream.emit('error', new Error('offline'))
+  stream.jetstream.emit('error', undefined)
+  assert.equal(log.mock.callCount(), 2)
+  assert.equal(stream.consecutiveErrors, 2)
+})
+
 test('Jetstream create, replay and delete reach all nine XRPC feeds', async t => {
   const { StreamSubscription } = await import('../dist/subscription.js')
   const { createServer } = await import('../dist/lexicon/index.js')

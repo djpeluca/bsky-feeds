@@ -28,6 +28,15 @@ export class StreamSubscription {
     this.jetstream = new Jetstream({
       wantedCollections: ["app.bsky.feed.post"], // Only need posts for feed generation
     })
+    // Jetstream's socket handles reconnection. An unhandled EventEmitter error
+    // would terminate the HTTP server before the socket can retry.
+    this.jetstream.on('error', (error) => {
+      this.consecutiveErrors++
+      console.error('[Subscription] Jetstream error:', error?.message || 'connection failed')
+    })
+    this.jetstream.on('open', () => {
+      console.log('[Subscription] Jetstream connected')
+    })
 
     dotenv.config()
     const handle = process.env.FEEDGEN_HANDLE
