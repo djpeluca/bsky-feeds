@@ -20,7 +20,21 @@ The smoke test creates a temporary local database, seeds a synthetic Uruguay pos
 2. Supply `MCP_READONLY=true`, `MONGO_URI`, `MONGO_DB` and a random `CURSOR_SECRET` through the client's private environment. For a local run, you can also copy `.env.example` to `.env` and fill it in. Generate a cursor secret with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
 3. Configure a stdio server with command `node`, arguments `["--enable-source-maps", "dist/index.js"]` and working directory set to this package. If your client cannot set a working directory, use the absolute path to `dist/index.js` and set the environment in the client. Start Node directly so stdout contains only MCP messages. Logs go to stderr.
 
-Start with `list_collections` to inspect fields. To count posts tagged for either regional feed, call `count_documents` with the following arguments.
+For clients that accept an `mcpServers` object, replace the example directory below with the absolute path to this package. This example reads the private `.env` from that directory.
+
+```json
+{
+  "mcpServers": {
+    "bsky-feeds": {
+      "command": "node",
+      "cwd": "C:/code/bsky-feeds/mcp-mongo-analytics-ro",
+      "args": ["--enable-source-maps", "dist/index.js"]
+    }
+  }
+}
+```
+
+After restarting the client, call `ping` and then `list_collections` to inspect fields. To count posts tagged for either regional feed, call `count_documents` with the following arguments.
 
 ```json
 {
@@ -41,6 +55,8 @@ Start with `list_collections` to inspect fields. To count posts tagged for eithe
 For `find_many`, pass the returned `nextCursor` as `cursor` along with the same collection to fetch the next page. The cursor includes the query and is signed. Treat it as private. Time buckets are UTC and `indexedAt` uses epoch milliseconds.
 
 ## Access and cost controls
+
+The dashboard's default week is a reporting window. [BaseFeedManager](../src/algos/BaseFeedManager.ts) removes feed tags after 15 days. [Peñarol](../src/algos/peniarol.ts) and the [external list](../src/algos/externalList.ts) use seven days. A post can remain under another tag. To check older records through MCP, use `find_many` with a single feed's `algoTags`, `indexedAt` filtered by `$lt` with a cutoff in epoch milliseconds, descending `indexedAt` order and a limit of one.
 
 Use this server with one trusted local client. The MongoDB account enforces read-only access. The startup flag alone cannot change that account's privileges. Use data that the client is authorized to read in full. Metadata and execution plans can reveal collection-wide details, and callers can infer information through filters and counts.
 
