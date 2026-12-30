@@ -4,6 +4,23 @@ Forked from  [Bossett's little feed collection](https://github.com/Bossett/bsky-
 
 This code was originally a fork of https://github.com/bluesky-social/feed-generator - and you can look there for more information about the mechanics of feed generation. In particular - for questions about 'how to publish the feed' from the script in the scripts folder.
 
+The optional [read-only analytics MCP server](./mcp-mongo-analytics-ro/README.md) runs separately over stdio. Its [local checks](./mcp-mongo-analytics-ro/STAGING.md) use synthetic posts and require no feed credentials.
+
+## Local development
+
+Use Node.js 24 (see `.nvmrc`) and Yarn Classic. The feed tests use the MCP project's
+temporary MongoDB dependency. They run locally without Bluesky credentials.
+
+```sh
+yarn install --frozen-lockfile
+npm --prefix mcp-mongo-analytics-ro ci --ignore-scripts
+npm run test:feeds
+```
+
+Yarn warns about the Zod 4.6.7 resolution because some AT Protocol packages
+still request Zod 3. Keep the security pin until their supported ranges include
+a patched version.
+
 # Hosting
 
 Bossett's guide that tracks how I host the tool - you can find it at https://bossett.io/setting-up-bossetts-bluesky-feed-generator/. It walks you through setup of the app on [Digital Ocean](https://m.do.co/c/a838c8f1e33a).

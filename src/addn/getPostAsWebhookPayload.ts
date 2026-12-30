@@ -1,4 +1,4 @@
-import { Agent } from '@atproto/api'
+import { Agent, AppBskyEmbedImages } from '@atproto/api'
 import limit from './rateLimit'
 
 export const getPostAsWebhookPayload = async (
@@ -18,9 +18,8 @@ export const getPostAsWebhookPayload = async (
   const record = <any>post.record
   const imageFields: any[] = []
 
-  if (post.embed?.images) {
-    const imagesArr: any[] = <any>post.embed.images
-    imagesArr.forEach((image) => {
+  if (AppBskyEmbedImages.isView(post.embed)) {
+    post.embed.images.forEach((image) => {
       imageFields.push({
         title: image.alt,
         color: 14914598,

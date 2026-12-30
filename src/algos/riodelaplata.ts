@@ -1,8 +1,6 @@
-import { QueryParams } from '../lexicon/types/app/bsky/feed/getFeedSkeleton'
-import { AppContext } from '../config'
 import { BaseFeedManager } from './BaseFeedManager'
 import dotenv from 'dotenv'
-import dbClient from '../db/dbClient'
+import { feedHandler } from './feedHandler'
 
 dotenv.config()
 
@@ -198,17 +196,4 @@ export class manager extends BaseFeedManager {
   }
 }
 
-export const handler = async (ctx: AppContext, params: QueryParams) => {
-  const builder = await dbClient.getLatestPostsForTag({
-    tag: shortname,
-    limit: params.limit,
-    cursor: params.cursor,
-  });
-  let feed = builder.map((row) => ({ post: row.uri }));
-  let cursor: string | undefined;
-  const last = builder.at(-1);
-  if (last) {
-    cursor = `${new Date(last.indexedAt).getTime()}::${last.cid}`;
-  }
-  return { cursor, feed };
-};
+export const handler = feedHandler(shortname)

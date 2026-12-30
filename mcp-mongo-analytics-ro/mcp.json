@@ -1,0 +1,36 @@
+{
+  "name": "mcp-mongo-analytics-ro",
+  "version": "1.0.0",
+  "description": "Read-only MongoDB analytics MCP server",
+  "entrypoint": {
+    "command": "node",
+    "args": ["--enable-source-maps", "dist/index.js"]
+  },
+  "env": [
+    "MCP_READONLY",
+    "MONGO_URI",
+    "MONGO_DB",
+    "READ_PREFERENCE",
+    "READ_CONCERN",
+    "DEFAULT_LIMIT",
+    "MAX_LIMIT",
+    "MAX_TIME_MS",
+    "ALLOW_DISK_USE",
+    "ENABLE_EXPLAIN",
+    "LOG_LEVEL",
+    "ALLOWED_AGG_STAGES",
+    "MAX_FACET_BRANCHES",
+    "MAX_FACET_PIPELINE_LENGTH",
+    "ENABLE_ATLAS_SEARCH",
+    "CURSOR_SECRET",
+    "RATE_LIMIT_TOKENS",
+    "RATE_LIMIT_REFILL_MS",
+    "RATE_LIMIT_REFILL_AMOUNT",
+    "ATLAS_SEARCH_INDEX_NAME",
+    "REDACTION_POLICY_PATH",
+    "ROW_LEVEL_PREDICATE_JSON"
+  ],
+  "capabilities": {
+    "tools": true
+  }
+}

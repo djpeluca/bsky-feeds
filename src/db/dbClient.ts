@@ -4,10 +4,9 @@ import {
   MongoClient,
   ObjectId,
   WithoutId,
-  SortDirection,
 } from 'mongodb'
 import dotenv from 'dotenv'
-import { InvalidRequestError } from '@atproto/xrpc-server'
+import { readFeedPage, type FeedPageOptions } from './feedPage'
 
 dotenv.config()
 
@@ -32,11 +31,11 @@ class dbSingleton {
   async init() {
     if (this.client === null) throw new Error('DB Cannot be null')
     await this.client.connect()
-    // Example: Add these in your init() method
-    await this.client.db().collection('post').createIndex({ indexedAt: -1, cid: -1 })
-    await this.client.db().collection('post').createIndex({ algoTags: 1 })
-    await this.client.db().collection('post').createIndex({ uri: 1 })
-    await this.client.db().collection('post').createIndex({ author: 1 })
+    const posts = this.client.db().collection('post')
+    // Use the compound feed index for tag searches as well as pagination.
+    await posts.createIndex({ algoTags: 1, indexedAt: -1, cid: -1 })
+    await posts.createIndex({ indexedAt: -1, cid: -1 })
+    await posts.createIndex({ uri: 1 })
   }
 
   async deleteManyURI(collection: string, uris: string[]) {
@@ -185,80 +184,9 @@ class dbSingleton {
     return res
   }
 
-  async getLatestPostsForTag({
-    tag,
-    limit = 50,
-    cursor = undefined,
-    mediaOnly = false,
-    nsfwOnly = false,
-    excludeNSFW = false,
-    sortOrder = -1,
-  }: {
-    tag: string
-    limit?: number
-    cursor?: string | undefined
-    mediaOnly?: boolean
-    nsfwOnly?: boolean
-    excludeNSFW?: boolean
-    sortOrder?: SortDirection
-  }) {    
-    let query: { indexedAt?: any; cid?: any; algoTags: string; $and?: any[] } = {
-      algoTags: tag,
-    };
-
-    const conditions: any[] = []
-
-    if (mediaOnly) {
-      conditions.push({
-        $or: [
-          { 'embed.images': { $ne: null } },
-          { 'embed.video': { $ne: null } },
-          { 'embed.media': { $ne: null } },
-        ],
-      })
-    }
-    if (nsfwOnly) {
-      conditions.push({
-        labels: {
-          $in: ['porn', 'nudity', 'sexual', 'underwear'],
-          $ne: null,
-        },
-      })
-    }
-    if (excludeNSFW) {
-      conditions.push({
-        labels: {
-          $nin: ['porn', 'nudity', 'sexual', 'underwear'],
-          $ne: null,
-        },
-      })
-    }
-
-    if (cursor !== undefined) {
-      const [indexedAt, cid] = cursor.split('::')
-      if (!indexedAt || !cid) {
-        throw new InvalidRequestError('malformed cursor')
-      }
-      const timeStr = new Date(parseInt(indexedAt, 10)).getTime()
-
-      query['indexedAt'] = { $lte: timeStr }
-      query['cid'] = { $ne: cid }
-    }
-
-    if (conditions.length > 0) {
-      query.$and = conditions
-    }
-
-    const results = await this.client
-      ?.db()
-      .collection('post')
-      .find(query, { projection: { _id: 1, uri: 1, indexedAt: 1 } })
-      .sort({ indexedAt: sortOrder, cid: -1 })
-      .limit(limit)
-      .toArray()
-
-    console.log(`DB: Found ${results?.length || 0} posts for tag ${tag}`);
-    return results || []
+  async getFeedPage(options: FeedPageOptions) {
+    if (!this.client) throw new Error('DB Cannot be null')
+    return readFeedPage(this.client.db().collection('post'), options)
   }
 
   async getTaggedPostsBetween(tag: string, start: number, end: number) {

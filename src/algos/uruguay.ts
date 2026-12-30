@@ -1,17 +1,14 @@
 import { BaseFeedManager } from './BaseFeedManager'
-import { QueryParams } from '../lexicon/types/app/bsky/feed/getFeedSkeleton'
-import { AppContext } from '../config'
 import { AlgoManager } from '../addn/algoManager'
 import dotenv from 'dotenv'
 import getListMembers from '../addn/getListMembers'
 import setListMembers from '../addn/setListMembers'
 import resoveDIDToHandle from '../addn/resolveDIDToHandle'
 import { Post } from '../db/schema'
-import dbClient from '../db/dbClient'
+import { feedHandler } from './feedHandler'
 import getUserDetails from '../addn/getUserDetails'
 import { AppBskyGraphDefs } from '@atproto/api'
 import getUserLists from '../addn/getUserLists'
-import { safeAddToSet } from '../util/safeAddToSet'
 
 dotenv.config()
 
@@ -137,17 +134,4 @@ export class manager extends BaseFeedManager {
   }
 }
 
-export const handler = async (ctx, params) => {
-  const builder = await dbClient.getLatestPostsForTag({
-    tag: shortname,
-    limit: params.limit,
-    cursor: params.cursor,
-  })
-  let feed = builder.map((row) => ({ post: row.uri }))
-  let cursor: string | undefined
-  const last = builder.at(-1)
-  if (last) {
-    cursor = `${new Date(last.indexedAt).getTime()}::${last.cid}`
-  }
-  return { cursor, feed }
-}
+export const handler = feedHandler(shortname)

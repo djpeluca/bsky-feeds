@@ -7,7 +7,7 @@
     "module": "ESNext",
     "target": "ESNext",
     "esModuleInterop": true,
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "alwaysStrict": true,
     "allowUnreachableCode": false,
     "strictNullChecks": true,
